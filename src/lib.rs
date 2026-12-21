@@ -2,16 +2,26 @@
 //! 비공식 웹 화면을 그대로 따라가는 수집기이므로, KRX가 화면을 바꾸면 깨질 수 있다.
 
 pub mod auth;
+pub mod backfill;
 pub mod collect;
 pub mod csv_out;
 pub mod krx;
 pub mod model;
 pub mod number;
 
+use std::time::Duration;
+
 use thiserror::Error;
 
 use crate::collect::{AssembleError, SectorRow, StockRow, aggregate_sectors, assemble_market};
 use crate::model::{Investor, Market};
+use crate::number::parse_int;
+
+/// 하루치 수집에서 KRX로 보내는 요청 사이의 기본 간격. 한 날짜마다
+/// (가격 1 + 업종 1 + 투자자 12) × 시장 2 = 최대 28번을 호출하므로,
+/// 공식 호출 한도가 없는 비공식 수집에서는 매 요청 사이를 사람이
+/// 화면을 넘기는 정도로 띄워 짧은 시간에 몰아치지 않게 한다.
+pub const DEFAULT_REQUEST_DELAY_MS: u64 = 1000;
 
 #[derive(Debug, Error)]
 pub enum CollectError {
@@ -35,11 +45,32 @@ pub fn build_client() -> reqwest::Result<reqwest::Client> {
 }
 
 /// 로그인한 `client`로 하루치 데이터를 모두 받아 종목별·업종별 행을 만든다.
-pub async fn collect_date(client: &reqwest::Client, date: &str) -> Result<(Vec<StockRow>, Vec<SectorRow>), CollectError> {
+///
+/// `request_delay`만큼 매 KRX 요청 뒤에 쉰다. 휴장일(거래량 전부 0)은 가격
+/// 조회 한 번만 보내고 바로 멈춰, 업종·투자자별 조회 26번을 아낀다.
+pub async fn collect_date(
+    client: &reqwest::Client,
+    date: &str,
+    request_delay: Duration,
+) -> Result<(Vec<StockRow>, Vec<SectorRow>), CollectError> {
     let mut all_stocks = Vec::new();
     for market in Market::ALL {
         let prices = krx::daily_quotes(client, date, market).await?;
+        tokio::time::sleep(request_delay).await;
+
+        let total_volume = prices
+            .iter()
+            .map(|row| parse_int(&row.volume))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(AssembleError::from)?
+            .into_iter()
+            .sum::<i64>();
+        if total_volume == 0 {
+            return Err(AssembleError::Holiday { market: market.label(), date: date.to_owned() }.into());
+        }
+
         let sectors = krx::sector_classification(client, date, market).await?;
+        tokio::time::sleep(request_delay).await;
         if sectors.is_empty() {
             return Err(CollectError::EmptySectorResponse { market: market.label(), date: date.to_owned() });
         }
@@ -47,6 +78,7 @@ pub async fn collect_date(client: &reqwest::Client, date: &str) -> Result<(Vec<S
         let mut flows_by_investor = Vec::with_capacity(Investor::ALL.len());
         for investor in Investor::ALL {
             let flows = krx::investor_net_purchases(client, date, market, investor).await?;
+            tokio::time::sleep(request_delay).await;
             flows_by_investor.push((investor, flows));
         }
 

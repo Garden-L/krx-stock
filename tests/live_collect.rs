@@ -12,7 +12,8 @@ async fn logs_in_and_collects_one_trading_day() {
     let client = krx_stock::build_client().expect("client");
     krx_stock::auth::login(&client, &id, &password).await.expect("login");
 
-    let (stocks, sectors) = krx_stock::collect_date(&client, &date).await.expect("collect");
+    let delay = std::time::Duration::from_millis(krx_stock::DEFAULT_REQUEST_DELAY_MS);
+    let (stocks, sectors) = krx_stock::collect_date(&client, &date, delay).await.expect("collect");
     println!("stocks: {} rows, sectors: {} rows", stocks.len(), sectors.len());
     assert!(!stocks.is_empty());
     assert!(!sectors.is_empty());

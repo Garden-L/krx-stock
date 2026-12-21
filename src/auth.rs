@@ -21,14 +21,23 @@ pub enum LoginError {
     Rejected { code: String, message: String },
     #[error("KRX 비밀번호 변경이 필요합니다. https://www.krx.co.kr 에서 변경한 뒤 다시 시도하세요 ({message})")]
     PasswordChangeRequired { message: String },
+    /// 응답은 받았지만 `_error_code` 필드가 없거나 비어 있었다. 세션 상태가
+    /// 평소와 달라(예: 이미 로그인된 쿠키를 들고 다시 요청) KRX가 다른 모양의
+    /// 응답을 준 경우로 보인다. 원문을 남겨 다음에 바로 원인을 볼 수 있게 한다.
+    #[error("KRX 로그인 응답을 이해하지 못했습니다 (원문 일부: {body_excerpt})")]
+    UnexpectedResponse { body_excerpt: String },
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Debug, Default, serde::Deserialize)]
 struct LoginResponse {
     #[serde(rename = "_error_code", default)]
     error_code: String,
     #[serde(rename = "_error_message", default)]
     error_message: String,
+}
+
+fn excerpt(body: &str) -> String {
+    body.chars().take(300).collect()
 }
 
 async fn post_login(client: &reqwest::Client, id: &str, password: &str, skip_dup: bool) -> Result<LoginResponse, LoginError> {
@@ -50,7 +59,12 @@ async fn post_login(client: &reqwest::Client, id: &str, password: &str, skip_dup
         .form(&form)
         .send()
         .await?;
-    Ok(response.json().await?)
+    let body = response.text().await?;
+    let parsed: LoginResponse = serde_json::from_str(&body).unwrap_or_default();
+    if parsed.error_code.is_empty() {
+        return Err(LoginError::UnexpectedResponse { body_excerpt: excerpt(&body) });
+    }
+    Ok(parsed)
 }
 
 /// `client`에 로그인 쿠키를 심는다. `client`는 쿠키 저장소(`cookie_store(true)`)가

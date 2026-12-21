@@ -51,8 +51,11 @@ for value in "$id" "$pw"; do
 done
 
 umask 077
+# 따옴표를 붙이지 않는다: docker run --env-file은 셸이 아니라서 따옴표를 벗기지
+# 않고 값의 일부로 그대로 전달한다. 위에서 이미 공백·따옴표·백슬래시를 막았으므로
+# 따옴표 없이 써도 안전하다.
 (set -o noclobber; {
-  printf "KRX_ID='%s'\n" "$id"
-  printf "KRX_PW='%s'\n" "$pw"
+  printf 'KRX_ID=%s\n' "$id"
+  printf 'KRX_PW=%s\n' "$pw"
 } > "$destination")
 printf '%s에 저장했습니다.\n' "$destination"

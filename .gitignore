@@ -2,3 +2,5 @@
 .env
 /data
 *.partial
+scripts/daily-collect.log
+scripts/daily-collect.lock
